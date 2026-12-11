@@ -1,0 +1,16 @@
+name: CANVAS Windows
+
+on:
+  push:
+    branches: [feature/elegoo-canvas]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    uses: ./.github/workflows/build_check_cache.yml
+    with:
+      os: windows-latest
+      build-deps-only: true
