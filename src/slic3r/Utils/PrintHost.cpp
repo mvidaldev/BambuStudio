@@ -18,6 +18,9 @@
 #include "AstroBox.hpp"
 #include "Repetier.hpp"
 #include "MKS.hpp"
+#ifdef _WIN32
+#include "ElegooLink.hpp"
+#endif
 #include "../GUI/PrintHostDialogs.hpp"
 #include "libslic3r/Log.hpp"
 
@@ -53,6 +56,9 @@ PrintHost* PrintHost::get_print_host(DynamicPrintConfig *config)
             case htRepetier:  return new Repetier(config);
             case htPrusaLink: return new PrusaLink(config);
             case htMKS:       return new MKS(config);
+#ifdef _WIN32
+            case htElegooLink: return new ElegooLink(config);
+#endif
             default:          return nullptr;
         }
     } else {

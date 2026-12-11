@@ -79,7 +79,7 @@ enum class FuzzySkinMode {
 };
 
 enum PrintHostType {
-    htPrusaLink, htOctoPrint, htDuet, htFlashAir, htAstroBox, htRepetier, htMKS
+    htPrusaLink, htOctoPrint, htDuet, htFlashAir, htAstroBox, htRepetier, htMKS, htElegooLink
 };
 
 enum AuthorizationType {

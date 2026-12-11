@@ -29501,11 +29501,26 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn)
         upload_job.printhost->get_groups(groups);
     }
 
-    PrintHostSendDialog dlg(default_output_file, upload_job.printhost->get_post_upload_actions(), groups);
+    const PrintHost *canvas_host = upload_job.printhost->supports_canvas() ? upload_job.printhost.get() : nullptr;
+    std::vector<PrintHostProjectFilament> canvas_filaments;
+    if (canvas_host) {
+        auto *plate = get_partplate_list().get_curr_plate();
+        const auto config = wxGetApp().preset_bundle->full_config();
+        for (int filament : plate->get_extruders(true)) {
+            if (filament > 0) {
+                const auto index = static_cast<size_t>(filament - 1);
+                canvas_filaments.push_back({filament - 1, config.opt_string("filament_type", index),
+                                            config.opt_string("filament_colour", index)});
+            }
+        }
+    }
+    PrintHostSendDialog dlg(default_output_file, upload_job.printhost->get_post_upload_actions(), groups,
+                            canvas_host, canvas_filaments);
     if (dlg.ShowModal() == wxID_OK) {
         upload_job.upload_data.upload_path = dlg.filename();
         upload_job.upload_data.post_action = dlg.post_action();
         upload_job.upload_data.group       = dlg.group();
+        upload_job.upload_data.canvas_map  = dlg.canvas_map();
 
         p->export_gcode(fs::path(), false, std::move(upload_job));
 

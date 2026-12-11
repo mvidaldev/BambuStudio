@@ -23,10 +23,20 @@ namespace Slic3r {
 
 namespace GUI {
 
+struct PrintHostProjectFilament
+{
+    int tool;
+    std::string material;
+    std::string color;
+};
+
 class PrintHostSendDialog : public GUI::MsgDialog
 {
 public:
-    PrintHostSendDialog(const boost::filesystem::path &path, PrintHostPostUploadActions post_actions, const wxArrayString& groups);
+    PrintHostSendDialog(const boost::filesystem::path &path, PrintHostPostUploadActions post_actions,
+                        const wxArrayString &groups, const PrintHost *canvas_host = nullptr,
+                        const std::vector<PrintHostProjectFilament> &filaments = {});
+    const std::vector<PrintHostCanvasMapping> &canvas_map() const { return m_canvas_map; }
     boost::filesystem::path filename() const;
     PrintHostPostUploadAction post_action() const;
     std::string group() const;
@@ -37,6 +47,7 @@ private:
     wxComboBox *combo_groups;
     PrintHostPostUploadAction post_upload_action;
     wxString    m_valid_suffix;
+    std::vector<PrintHostCanvasMapping> m_canvas_map;
 };
 
 

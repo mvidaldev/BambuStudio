@@ -5,6 +5,7 @@
 #include <set>
 #include <string>
 #include <functional>
+#include <vector>
 #include <boost/filesystem/path.hpp>
 
 #include <wx/string.h>
@@ -26,12 +27,33 @@ enum class PrintHostPostUploadAction {
 using PrintHostPostUploadActions = enum_bitmask<PrintHostPostUploadAction>;
 ENABLE_ENUM_BITMASK_OPERATORS(PrintHostPostUploadAction);
 
+struct PrintHostCanvasTray
+{
+    int canvas;
+    int tray;
+    std::string material;
+    std::string name;
+    std::string color;
+
+    bool operator==(const PrintHostCanvasTray &other) const {
+        return canvas == other.canvas && tray == other.tray && material == other.material &&
+               name == other.name && color == other.color;
+    }
+};
+
+struct PrintHostCanvasMapping
+{
+    int tool;
+    PrintHostCanvasTray tray;
+};
+
 struct PrintHostUpload
 {
     boost::filesystem::path source_path;
     boost::filesystem::path upload_path;
     
     std::string group;
+    std::vector<PrintHostCanvasMapping> canvas_map;
     
     PrintHostPostUploadAction post_action { PrintHostPostUploadAction::None };
 };
@@ -61,6 +83,9 @@ public:
     // Returns false if not supported. May throw HostNetworkError.
     virtual bool get_groups(wxArrayString & /* groups */) const { return false; }
     virtual bool get_printers(wxArrayString & /* printers */) const { return false; }
+
+    virtual bool supports_canvas() const { return false; }
+    virtual bool get_canvas_trays(std::vector<PrintHostCanvasTray> &, wxString &) const { return false; }
 
     static PrintHost* get_print_host(DynamicPrintConfig *config);
 

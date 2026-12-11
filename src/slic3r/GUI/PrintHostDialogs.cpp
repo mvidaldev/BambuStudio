@@ -9,6 +9,8 @@
 #include <wx/stattext.h>
 #include <wx/textctrl.h>
 #include <wx/checkbox.h>
+#include <wx/choice.h>
+#include <wx/utils.h>
 #include <wx/button.h>
 #include <wx/dataview.h>
 #include <wx/wupdlock.h>
@@ -36,7 +38,9 @@ namespace GUI {
 static const char *CONFIG_KEY_PATH  = "printhost_path";
 static const char *CONFIG_KEY_GROUP = "printhost_group";
 
-PrintHostSendDialog::PrintHostSendDialog(const fs::path &path, PrintHostPostUploadActions post_actions, const wxArrayString &groups)
+PrintHostSendDialog::PrintHostSendDialog(const fs::path &path, PrintHostPostUploadActions post_actions,
+                                         const wxArrayString &groups, const PrintHost *canvas_host,
+                                         const std::vector<PrintHostProjectFilament> &filaments)
     : MsgDialog(static_cast<wxWindow*>(wxGetApp().mainframe), _L("Send to print"), _L("Upload to Printer Host with the following filename:"),0)
     , txt_filename(new wxTextCtrl(this, wxID_ANY))
     , combo_groups(!groups.IsEmpty() ? new wxComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, groups, wxCB_READONLY) : nullptr)
@@ -52,7 +56,8 @@ PrintHostSendDialog::PrintHostSendDialog(const fs::path &path, PrintHostPostUplo
 
     content_sizer->Add(txt_filename, 0, wxEXPAND | wxALL, FromDIP(10));
     content_sizer->Add(FromDIP(10), FromDIP(10), 0, 0);
-    content_sizer->Add(label_dir_hint, 0, 0, FromDIP(10));
+    if (!canvas_host)
+        content_sizer->Add(label_dir_hint, 0, 0, FromDIP(10));
     content_sizer->AddSpacer(VERT_SPACING);
     
     if (combo_groups != nullptr) {
@@ -65,7 +70,7 @@ PrintHostSendDialog::PrintHostSendDialog(const fs::path &path, PrintHostPostUplo
             combo_groups->SetValue(recent_group);
     }
 
-    wxString recent_path = from_u8(app_config->get("recent", CONFIG_KEY_PATH));
+    wxString recent_path = canvas_host ? wxString() : from_u8(app_config->get("recent", CONFIG_KEY_PATH));
     if (recent_path.Length() > 0 && recent_path[recent_path.Length() - 1] != '/') {
         recent_path += '/';
     }
@@ -88,6 +93,49 @@ PrintHostSendDialog::PrintHostSendDialog(const fs::path &path, PrintHostPostUplo
         return true;
     };
 
+    // Capture a fresh snapshot of the physical CANVAS immediately before presenting the mapping.
+    std::vector<PrintHostCanvasTray> trays;
+    std::vector<std::pair<wxChoice *, std::vector<size_t>>> choices;
+    wxString canvas_error;
+    if (canvas_host) {
+        auto *title = new wxStaticText(this, wxID_ANY, _L("CANVAS channels reported by the printer"));
+        content_sizer->Add(title, 0, wxLEFT | wxBOTTOM, FromDIP(10));
+        {
+            wxBusyCursor wait;
+            canvas_host->get_canvas_trays(trays, canvas_error);
+        }
+        if (trays.empty()) {
+            auto *message = new wxStaticText(this, wxID_ANY, canvas_error.empty() ?
+                _L("No loaded CANVAS filaments were reported.") : canvas_error);
+            message->Wrap(CONTENT_WIDTH * wxGetApp().em_unit());
+            content_sizer->Add(message, 0, wxEXPAND | wxALL, FromDIP(10));
+        }
+        for (const auto &filament : filaments) {
+            const auto description = wxString::Format(_L("Filament %d"), filament.tool + 1) +
+                                     "  " + from_u8(filament.material + "  " + filament.color);
+            content_sizer->Add(new wxStaticText(this, wxID_ANY, description),
+                               0, wxLEFT | wxTOP, FromDIP(10));
+            auto *choice = new wxChoice(this, wxID_ANY);
+            std::vector<size_t> tray_indexes;
+            int same_color = wxNOT_FOUND;
+            for (size_t i = 0; i < trays.size(); ++i) {
+                const auto &tray = trays[i];
+                if (!from_u8(tray.material).IsSameAs(from_u8(filament.material), false))
+                    continue;
+                const auto label = wxString::Format("%c%d  ", 'A' + tray.canvas, tray.tray + 1) +
+                    from_u8((tray.name.empty() ? tray.material : tray.name) + "  " + tray.color);
+                const auto row = choice->Append(label);
+                if (from_u8(tray.color).IsSameAs(from_u8(filament.color), false))
+                    same_color = static_cast<int>(row);
+                tray_indexes.push_back(i);
+            }
+            if (same_color != wxNOT_FOUND)
+                choice->SetSelection(same_color);
+            content_sizer->Add(choice, 0, wxEXPAND | wxALL, FromDIP(10));
+            choices.emplace_back(choice, std::move(tray_indexes));
+        }
+    }
+
     auto* btn_upload = add_button(wxID_YES, false, _L("Upload"));
     btn_upload->Bind(wxEVT_BUTTON, [this, validate_path](wxCommandEvent&) {
         if (validate_path(txt_filename->GetValue())) {
@@ -97,13 +145,29 @@ PrintHostSendDialog::PrintHostSendDialog(const fs::path &path, PrintHostPostUplo
     });
 
     if (post_actions.has(PrintHostPostUploadAction::StartPrint)) {
-        auto* btn_print = add_button(wxID_YES, false, _L("Print"));
-        btn_print->Bind(wxEVT_BUTTON, [this, validate_path](wxCommandEvent&) {
-            if (validate_path(txt_filename->GetValue())) {
+        auto* btn_print = add_button(canvas_host ? wxID_APPLY : wxID_YES, false, _L("Print"));
+        if (canvas_host)
+            btn_print->Enable(!choices.empty() && std::all_of(choices.begin(), choices.end(),
+                [](const auto &choice) { return !choice.second.empty(); }));
+        btn_print->Bind(wxEVT_BUTTON,
+            [this, validate_path, choices, trays, filaments](wxCommandEvent&) {
+                if (!validate_path(txt_filename->GetValue()))
+                    return;
+                std::vector<PrintHostCanvasMapping> selected;
+                for (size_t i = 0; i < choices.size(); ++i) {
+                    const int row = choices[i].first->GetSelection();
+                    if (row == wxNOT_FOUND) {
+                        MessageDialog dialog(this, _L("Select a loaded CANVAS channel for each filament."),
+                                             _L("CANVAS"), wxOK | wxICON_INFORMATION);
+                        dialog.ShowModal();
+                        return;
+                    }
+                    selected.push_back({filaments[i].tool, trays[choices[i].second[static_cast<size_t>(row)]]});
+                }
+                m_canvas_map = std::move(selected);
                 post_upload_action = PrintHostPostUploadAction::StartPrint;
                 EndDialog(wxID_OK);
-            }
-        });
+            });
     }
 
     if (post_actions.has(PrintHostPostUploadAction::StartSimulation)) {
